@@ -123,14 +123,15 @@ module.exports = async function handler(req, res) {
 
   // ---------- ТЕСТ: пуш самому себе ----------
   if (kind === 'test') {
+    const aud = await audience([uid], idToken);
     const r = await sendPush({
-      ...(await audience([uid], idToken)),
+      ...aud,
       headings: { ru: '🧪 Проверка push', en: '🧪 Push test' },
       contents: { ru: 'Если вы видите это уведомление, push работает ✅', en: 'Push works ✅' },
       url: APP + '/',
       collapse_id: 'test',
     });
-    const info = { osStatus: r.status, recipients: r.recipients, osId: r.osId, errors: r.errors || null, appId: OS_APP.slice(0, 8) + '…', sentToExternalId: uid.slice(0, 6) + '…' };
+    const info = { osStatus: r.status, recipients: r.recipients, osId: r.osId, errors: r.errors || null, appId: OS_APP.slice(0, 8) + '…', via: aud.include_subscription_ids ? 'подписка' : 'external_id', targets: aud.include_subscription_ids ? aud.include_subscription_ids.length : 1 };
     if (!r.ok) return res.status(502).json({ error: 'onesignal', status: r.status, details: r.errors, info });
     return res.status(200).json({ sent: r.recipients, info });
   }
