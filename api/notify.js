@@ -75,7 +75,7 @@ async function sendPush(p) {
     body: JSON.stringify(payload),
   });
   const data = await os.json().catch(() => ({}));
-  return { ok: os.ok, status: os.status, recipients: data.recipients || 0, errors: data.errors };
+  return { ok: os.ok, status: os.status, recipients: data.recipients || 0, errors: data.errors, osId: data.id || null, osData: data };
 }
 
 // Настройка «показывать текст» — у ПОЛУЧАТЕЛЯ. Текст один на группу, поэтому делим на две отправки.
@@ -119,8 +119,9 @@ module.exports = async function handler(req, res) {
       url: APP + '/',
       collapse_id: 'test',
     });
-    if (!r.ok) return res.status(502).json({ error: 'onesignal', status: r.status, details: r.errors });
-    return res.status(200).json({ sent: r.recipients });
+    const info = { osStatus: r.status, recipients: r.recipients, osId: r.osId, errors: r.errors || null, appId: OS_APP.slice(0, 8) + '…', sentToExternalId: uid.slice(0, 6) + '…' };
+    if (!r.ok) return res.status(502).json({ error: 'onesignal', status: r.status, details: r.errors, info });
+    return res.status(200).json({ sent: r.recipients, info });
   }
 
   // ---------- ЗВОНОК ----------
