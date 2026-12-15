@@ -1,12 +1,17 @@
 // OneSignal: общий воркер для push (если CDN недоступен — кэширование продолжит работать)
-try { importScripts('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.sw.js'); } catch (e) {}
+// OneSignal: подключаем тот же служебный файл, который SDK ожидает (v16)
+try {
+  importScripts('https://cdn.onesignal.com/sdks/web/v16/OneSignalSDKWorker.js');
+} catch (e) {
+  console.error('[wolf-sw] OneSignal worker не загрузился', e);
+}
 
 /* Wolf Messenger — Service Worker
  * Задача: быстрый старт на слабом интернете.
  * НЕ трогает Firebase (Realtime DB, Auth, Storage) — эти запросы всегда идут в сеть.
  */
 
-const VERSION = 'wolf-v1.2.0';
+const VERSION = 'wolf-v1.2.1';
 const SHELL_CACHE = VERSION + '-shell';
 const CDN_CACHE = VERSION + '-cdn';
 const IMG_CACHE = VERSION + '-img';
