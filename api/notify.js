@@ -79,6 +79,17 @@ async function sendPush(p) {
 }
 
 // Настройка «показывать текст» — у ПОЛУЧАТЕЛЯ. Текст один на группу, поэтому делим на две отправки.
+// Адресат: сначала ID подписок устройств (users/<uid>/pushSubs), иначе external_id
+async function audience(uids, idToken) {
+  const subIds = [];
+  for (const u of uids) {
+    const subs = await fbGet('users/' + u + '/pushSubs', idToken);
+    if (subs && typeof subs === 'object') subIds.push(...Object.keys(subs));
+  }
+  if (subIds.length) return { include_subscription_ids: [...new Set(subIds)] };
+  return { include_aliases: { external_id: uids } };
+}
+
 async function splitByPreview(uids, idToken) {
   const withText = [], noText = [];
   for (const u of uids) {
@@ -113,7 +124,7 @@ module.exports = async function handler(req, res) {
   // ---------- ТЕСТ: пуш самому себе ----------
   if (kind === 'test') {
     const r = await sendPush({
-      include_aliases: { external_id: [uid] },
+      ...(await audience([uid], idToken)),
       headings: { ru: '🧪 Проверка push', en: '🧪 Push test' },
       contents: { ru: 'Если вы видите это уведомление, push работает ✅', en: 'Push works ✅' },
       url: APP + '/',
@@ -140,7 +151,7 @@ module.exports = async function handler(req, res) {
 
     const caller = (await fbGet('users/' + uid + '/username', idToken)) || 'Пользователь';
     const r = await sendPush({
-      include_aliases: { external_id: [call.target] },
+      ...(await audience([call.target], idToken)),
       headings: { ru: '📞 Входящий звонок', en: '📞 Incoming call' },
       contents: { ru: caller + (call.hasVideo ? ' • видеозвонок' : ' • аудиозвонок'), en: caller },
       url: APP + '/?call=' + callId,
@@ -180,11 +191,11 @@ module.exports = async function handler(req, res) {
     let r = { ok: true, recipients: 0 };
     if (withText.length) {
       const t = clip(labelOf(msg), 140);
-      r = await sendPush(Object.assign({}, base, { include_aliases: { external_id: withText }, contents: { ru: t, en: t } }));
+      r = await sendPush(Object.assign({}, base, { ...(await audience(withText, idToken)), contents: { ru: t, en: t } }));
     }
     if (noText.length) {
       const t = 'Новый пост';
-      const r2 = await sendPush(Object.assign({}, base, { include_aliases: { external_id: noText }, contents: { ru: t, en: t } }));
+      const r2 = await sendPush(Object.assign({}, base, { ...(await audience(noText, idToken)), contents: { ru: t, en: t } }));
       r = { ok: r.ok && r2.ok, status: r2.status || r.status, recipients: r.recipients + r2.recipients, errors: r2.errors || r.errors };
     }
     await fbPut('channel_messages/' + channelId + '/' + msgId + '/notified', idToken, true);
@@ -230,11 +241,11 @@ module.exports = async function handler(req, res) {
     let t = labelOf(msg);
     if (isGroup) t = sender + ': ' + t;
     t = clip(t, 140);
-    r = await sendPush(Object.assign({}, base, { include_aliases: { external_id: split.withText }, contents: { ru: t, en: t } }));
+    r = await sendPush(Object.assign({}, base, await audience(split.withText, idToken), { contents: { ru: t, en: t } }));
   }
   if (split.noText.length) {
     const t = hidden ? 'Новое сообщение' : (isGroup ? 'Новое сообщение от ' + sender : 'Новое сообщение');
-    const r2 = await sendPush(Object.assign({}, base, { include_aliases: { external_id: split.noText }, contents: { ru: t, en: t } }));
+    const r2 = await sendPush(Object.assign({}, base, await audience(split.noText, idToken), { contents: { ru: t, en: t } }));
     r = { ok: r.ok && r2.ok, status: r2.status || r.status, recipients: r.recipients + r2.recipients, errors: r2.errors || r.errors };
   }
   await fbPut('messages/' + chatId + '/' + msgId + '/notified', idToken, true);
