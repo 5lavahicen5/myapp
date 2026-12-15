@@ -11,7 +11,7 @@ try {
  * НЕ трогает Firebase (Realtime DB, Auth, Storage) — эти запросы всегда идут в сеть.
  */
 
-const VERSION = 'wolf-v1.2.2';
+const VERSION = 'wolf-v1.2.3';
 const SHELL_CACHE = VERSION + '-shell';
 const CDN_CACHE = VERSION + '-cdn';
 const IMG_CACHE = VERSION + '-img';
