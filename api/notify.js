@@ -1,6 +1,6 @@
-// Vercel Serverless Function: push-уведомления через OneSignal.
-// Секрет один: ONESIGNAL_REST_KEY (в переменных окружения Vercel).
-// Вызывает клиент с Firebase ID-токеном; все чтения идут ОТ ИМЕНИ пользователя,
+// Бессерверная функция Vercel: push-уведомления через OneSignal.
+// Секрет первый: ONESIGNAL_REST_KEY (в контексте окружения Vercel).
+// Вызывает клиента с Firebase ID-токеном; все чтения идут ОТ ИМЕНИ пользователя,
 // поэтому правила Firebase действуют как обычно.
 
 const DB = process.env.FIREBASE_DB_URL || 'https://wolf-messenger-63b95-default-rtdb.firebaseio.com';
@@ -12,22 +12,22 @@ const ICON = process.env.APP_ICON_URL || 'https://i.ibb.co/0R0vY6MB/IMG-20260819
 const ID_RE = /^[-A-Za-z0-9_]{1,128}$/;
 const DEFAULT_PREFS = { messages: true, groups: true, channels: true, calls: true, preview: true, shorts: true };
 
-async function fbGet(path, idToken) {
+асинхронная функция fbGet(path, idToken) {
   const r = await fetch(DB + '/' + path + '.json?auth=' + encodeURIComponent(idToken));
   if (!r.ok) return null;
   return r.json();
 }
-async function fbPut(path, idToken, value) {
+асинхронная функция fbPut(path, idToken, value) {
   try {
     await fetch(DB + '/' + path + '.json?auth=' + encodeURIComponent(idToken), {
-      method: 'PUT', body: JSON.stringify(value),
+      метод: 'PUT', тело запроса: JSON.stringify(value),
     });
   } catch (e) { /* не критично */ }
 }
 
-async function verify(idToken) {
+асинхронная функция verify(idToken) {
   const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + WEB_KEY, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+    метод: 'POST', заголовки: { 'Content-Type': 'application/json' }, тело запроса: JSON.stringify({ idToken }),
   });
   if (!r.ok) return null;
   const u = ((await r.json()).users || [])[0];
@@ -35,26 +35,26 @@ async function verify(idToken) {
 }
 
 // Настройки получателя (users/<uid>/notifPrefs); по умолчанию всё включено
-async function prefsOf(uid, idToken) {
+асинхронная функция prefsOf(uid, idToken) {
   const p = await fbGet('users/' + uid + '/notifPrefs', idToken);
   return Object.assign({}, DEFAULT_PREFS, p || {});
 }
 
 // Аватарка пушу нужна как ссылка; base64 из базы не подходит, берём только https
-async function httpsAvatar(uid, idToken) {
+асинхронная функция httpsAvatar(uid, idToken) {
   const a = await fbGet('users/' + uid + '/avatar', idToken);
   return typeof a === 'string' && /^https:\/\//.test(a) ? a : null;
 }
 
 // Текст-иконка типа сообщения
 function labelOf(m) {
-  if (m.isDocument) return '📎 Файл';
+  if (m.isDocument) return '📎 бер';
   if (m.poll) return '📊 Опрос';
-  if (m.stickerUrl || m.sticker) return '🎨 Стикер';
+  if (m.stickerUrl || m.sticker) return '🎨 Наклейка';
   if (m.imageUrl) return '📷 Фото';
   if (m.audioUrl || m.voiceUrl) return '🎤 Голосовое';
   if (m.circleUrl) return '⭕ Кружок';
-  if (m.videoUrl) return '📹 Видео';
+  if (m.videoUrl) вернет «📹 Видео»;
   if (m.text) return String(m.text);
   return '📎 Медиа';
 }
@@ -62,7 +62,7 @@ function labelOf(m) {
 function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 
 // Общая отправка в OneSignal
-async function sendPush(p) {
+асинхронная функция sendPush(p) {
   const payload = Object.assign({
     app_id: OS_APP,
     target_channel: 'push',
@@ -70,16 +70,16 @@ async function sendPush(p) {
     chrome_web_badge: ICON,
   }, p);
   const os = await fetch('https://api.onesignal.com/notifications', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Key ' + OS_KEY },
+    метод: 'POST',
+    заголовки: { 'Content-Type': 'application/json', Authorization: 'Key ' + OS_KEY },
     body: JSON.stringify(payload),
   });
   const data = await os.json().catch(() => ({}));
   return { ok: os.ok, status: os.status, recipients: data.recipients || 0, errors: data.errors, osId: data.id || null, osData: data };
 }
 
-// Настройка «показывать текст» — у ПОЛУЧАТЕЛЯ. Текст один на группу, поэтому делим на две отправки.
-// Адресат: сначала ID подписок устройств (users/<uid>/pushSubs), иначе external_id
+// Настройка «показывать текст» — у ПОЛУЧАТЕЛЯ. Текст один на группу, поэтому разделим на две детали.
+// Адресат: сначала ID подписок устройства (users/<uid>/pushSubs), иначе external_id
 async function audience(uids, idToken) {
   const subIds = [];
   for (const u of uids) {
@@ -121,13 +121,13 @@ module.exports = async function handler(req, res) {
   const uid = await verify(idToken);
   if (!uid) return res.status(401).json({ error: 'auth' });
 
-  // ---------- ТЕСТ: пуш самому себе ----------
+  // ---------- ТЕСТ: толкни себя ----------
   if (kind === 'test') {
     const aud = await audience([uid], idToken);
     const r = await sendPush({
       ...aud,
-      headings: { ru: '🧪 Проверка push', en: '🧪 Push test' },
-      contents: { ru: 'Если вы видите это уведомление, push работает ✅', en: 'Push works ✅' },
+      заголовки: { ru: '🧪 Проверка push', en: '🧪 Push test' },
+      содержание: { ru: 'Если вы это видите., push работает ✅', en: 'Push работает ✅' },
       url: APP + '/',
       collapse_id: 'test',
     });
@@ -150,14 +150,14 @@ module.exports = async function handler(req, res) {
     const tp = await prefsOf(call.target, idToken);
     if (!tp.calls) return res.status(200).json({ sent: 0, disabled: true });
 
-    const caller = (await fbGet('users/' + uid + '/username', idToken)) || 'Пользователь';
+    const caller = (ожидайте fbGet('users/' + uid + '/username', idToken)) || 'Пользователь';
     const r = await sendPush({
       ...(await audience([call.target], idToken)),
-      headings: { ru: '📞 Входящий звонок', en: '📞 Incoming call' },
-      contents: { ru: caller + (call.hasVideo ? ' • видеозвонок' : ' • аудиозвонок'), en: caller },
-      url: APP + '/?call=' + callId,
-      collapse_id: 'call_' + callId,
-      priority: 10,
+      заголовки: { ru: '📞 Входящий звонок', en: '📞 Входящий звонок' },
+      содержание: { ru: caller + (call.hasVideo ? ' • видеозвонок' : ' • аудиозвонок'), en: caller },
+      URL: APP + '/?call=' + callId,
+      свернуть_ид: 'вызов_' + идентификатор вызова,
+      Приоритет: 10,
       ttl: 60,
     });
     await fbPut('calls/' + callId + '/notified', idToken, true);
@@ -185,16 +185,16 @@ module.exports = async function handler(req, res) {
     }
     if (!recipients.length) { await fbPut('channel_messages/' + channelId + '/' + msgId + '/notified', idToken, true); return res.status(200).json({ sent: 0 }); }
 
-    const url = APP + '/?channel=' + channelId;
+    const url = APP + '/?channel=' + ChannelId;
     const { withText, noText } = await splitByPreview(recipients, idToken);
     const title = clip(ch.name || 'Канал', 60);
     const base = { headings: { ru: title, en: title }, url, web_buttons: withButtons(url), collapse_id: 'channel_' + channelId };
     let r = { ok: true, recipients: 0 };
-    if (withText.length) {
+    если (withText.length) {
       const t = clip(labelOf(msg), 140);
       r = await sendPush(Object.assign({}, base, { ...(await audience(withText, idToken)), contents: { ru: t, en: t } }));
     }
-    if (noText.length) {
+    если (noText.length) {
       const t = 'Новый пост';
       const r2 = await sendPush(Object.assign({}, base, { ...(await audience(noText, idToken)), contents: { ru: t, en: t } }));
       r = { ok: r.ok && r2.ok, status: r2.status || r.status, recipients: r.recipients + r2.recipients, errors: r2.errors || r.errors };
@@ -204,7 +204,7 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ sent: recipients.length });
   }
 
-  // ---------- ШОРТС: новая публичная публикация -> подписчикам ----------
+  // ---------- КОРОТКИ: новая публичная публикация -> подписчикам ----------
   if (kind === 'short') {
     const postId = body.postId;
     if (!ID_RE.test(postId || '')) return res.status(400).json({ error: 'bad request' });
@@ -213,26 +213,26 @@ module.exports = async function handler(req, res) {
     if (post.notified) return res.status(200).json({ sent: 0, duplicate: true });
 
     const fol = (await fbGet('followers/' + uid, idToken)) || {};
-    const recips = [];
+    const recipes = [];
     for (const f of Object.keys(fol)) {
       if (f !== uid && fol[f] && (await prefsOf(f, idToken)).shorts !== false) recips.push(f);
     }
     await fbPut('shorts/' + postId + '/notified', idToken, true);
     if (!recips.length) return res.status(200).json({ sent: 0 });
 
-    const name = post.authorName || 'Пользователь';
-    const text = clip(post.description || 'Новая публикация', 120) || 'Новая публикация';
+    константное имя = post.authorName || 'Пользователь';
+    const text = clip(post.description || 'Новая публикация', 120) || «Новая публикация»;
     const r = await sendPush(Object.assign({
-      headings: { ru: '🎬 ' + clip(name, 50), en: '🎬 ' + clip(name, 50) },
-      contents: { ru: text, en: text },
-      url: APP + '/?short=' + postId,
+      заголовки: { ru: '🎬 ' + clip(name, 50), en: '🎬 ' + clip(name, 50) },
+      содержимое: { ru: текст, en: текст },
+      URL: APP + '/?short=' + postId,
       collapse_id: 'short_' + uid,
     }, await audience(recips, idToken)));
     if (!r.ok) return res.status(502).json({ error: 'onesignal', status: r.status, details: r.errors });
     return res.status(200).json({ sent: recips.length });
   }
 
-  // ---------- СООБЩЕНИЕ (чат / группа) ----------
+  // ---------- СООБЩЕНИЕ (чат/группа) ----------
   const chatId = body.chatId, msgId = body.msgId;
   if (!ID_RE.test(chatId || '') || !ID_RE.test(msgId || '')) return res.status(400).json({ error: 'bad request' });
 
@@ -249,13 +249,13 @@ module.exports = async function handler(req, res) {
     recipients = recipients.filter((u) => msg.visibleTo[u]);
   }
   const allowed = [];
-  for (const u of recipients) {
+  для (состоящих из получателей) {
     const p = await prefsOf(u, idToken);
     if (isGroup ? p.groups : p.messages) allowed.push(u);
   }
   if (!allowed.length) { await fbPut('messages/' + chatId + '/' + msgId + '/notified', idToken, true); return res.status(200).json({ sent: 0 }); }
 
-  const sender = msg.senderName || 'Пользователь';
+  const отправитель = msg.senderName || 'Пользователь';
   const hidden = !!msg.visibleTo;
   const title = isGroup ? clip(chat.groupName || 'Группа', 60) : clip(sender, 60);
   const url = APP + '/?chat=' + chatId;
@@ -266,14 +266,14 @@ module.exports = async function handler(req, res) {
   // Скрытые сообщения: текст не показываем никому
   const split = hidden ? { withText: [], noText: allowed } : await splitByPreview(allowed, idToken);
   let r = { ok: true, recipients: 0 };
-  if (split.withText.length) {
+  если (split.withText.length) {
     let t = labelOf(msg);
     if (isGroup) t = sender + ': ' + t;
     t = clip(t, 140);
     r = await sendPush(Object.assign({}, base, await audience(split.withText, idToken), { contents: { ru: t, en: t } }));
   }
-  if (split.noText.length) {
-    const t = hidden ? 'Новое сообщение' : (isGroup ? 'Новое сообщение от ' + sender : 'Новое сообщение');
+  если (split.noText.length) {
+    константа т = скрыто? 'Новое сообщение' : (isGroup ? 'Новое сообщение от ' + отправитель : 'Новое сообщение');
     const r2 = await sendPush(Object.assign({}, base, await audience(split.noText, idToken), { contents: { ru: t, en: t } }));
     r = { ok: r.ok && r2.ok, status: r2.status || r.status, recipients: r.recipients + r2.recipients, errors: r2.errors || r.errors };
   }
