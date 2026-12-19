@@ -1,6 +1,6 @@
-// Vercel serverless: все операции с волчатами, подарками и подписками (покупки за волчата,
-// продажа подарков, подписки, одобрение покупок за реальные деньги, выдача волчат админом).
-// Клиент больше не меняет монеты напрямую: правила Firebase это запрещают.
+// Бессерверная версия Vercel: все операции с волчатами, подарками и подписками (покупки за волчата,
+// продажа подарков, подписка, одобрение покупок за реальные деньги, выдача волчат админом).
+// Клиент больше не меняет монеты напрямую: правила Firebase запрещают.
 // Секреты (Vercel): FIREBASE_SERVICE_ACCOUNT, FIREBASE_WEB_API_KEY (публичный, можно не задавать).
 
 const crypto = require('crypto');
@@ -12,23 +12,23 @@ const DAY = 86400000;
 function b64url(buf) {
   return Buffer.from(buf).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
-async function accessToken(sa) {
+асинхронная функция accessToken(sa) {
   const now = Math.floor(Date.now() / 1000);
   const unsigned = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64url(JSON.stringify({
     iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.database',
-    aud: sa.token_uri || 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+    аудит: sa.token_uri || 'https://oauth2.googleapis.com/token', iat: сейчас, exp: сейчас + 3600,
   }));
   const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key);
   const r = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    метод: 'POST', заголовки: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + b64url(sig) }),
   });
   if (!r.ok) throw new Error('token ' + r.status);
   return (await r.json()).access_token;
 }
-async function verify(idToken) {
+асинхронная функция verify(idToken) {
   const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + WEB_KEY, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+    метод: 'POST', заголовки: { 'Content-Type': 'application/json' }, тело запроса: JSON.stringify({ idToken }),
   });
   if (!r.ok) return null;
   const u = ((await r.json()).users || [])[0];
@@ -38,17 +38,17 @@ async function verify(idToken) {
 // Длительность подписки: "30 дней", "1 месяц", "1 год" и т.п.
 function durationMs(str) {
   const d = String(str || '').toLowerCase();
-  let m;
-  if ((m = d.match(/(\d+)\s*(год|года|лет|year)/))) return parseInt(m[1], 10) * 365 * DAY;
-  if ((m = d.match(/(\d+)\s*(мес|month)/))) return parseInt(m[1], 10) * 30 * DAY;
+  пусть m;
+  if ((m = d.match(/(\d+)\s*(год|года|лет|год)/))) return parseInt(m[1], 10) * 365 * DAY;
+  if ((m = d.match(/(\d+)\s*(мес|месяц)/))) return parseInt(m[1], 10) * 30 * DAY;
   if ((m = d.match(/(\d+)\s*(дн|day)/))) return parseInt(m[1], 10) * DAY;
-  return 30 * DAY;
+  возврат 30 * ДНЕЙ;
 }
 
 module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return res.status(500).json({ error: 'FIREBASE_SERVICE_ACCOUNT не задан' });
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return res.status(500).json({ error: 'FIREBASE_SERVICE_ACCOUNT не назначен' });
 
   const idToken = (req.headers.authorization || '').replace(/^Bearer /, '');
   const uid = idToken ? await verify(idToken) : null;
@@ -66,18 +66,18 @@ module.exports = async function handler(req, res) {
   const body = req.body || {};
   const action = body.action;
 
-  // Выдать подарок/подписку/бонусы — общая логика для покупок за волчата и одобрения
+  // Выдать подарок/подписку/бонусы — общая логика покупок за волчата и одобрения
   async function grantSubscription(buyerUid, sub, subscriptionKeyNote) {
     const ms = durationMs(sub.duration);
     const pushed = await push('/users/' + buyerUid + '/subscriptions', {
       subscriptionId: sub.id || null, subscriptionName: sub.name || '', image: sub.image || '',
-      benefits: sub.benefits || [], duration: sub.duration || '30 дней',
+      преимущества: sub.benefits || [], длительность: sub.duration || '30 дней',
       expiresAt: Date.now() + ms, active: true, purchasedAt: Date.now(),
-      currency: subscriptionKeyNote || 'coins',
+      валюта: subscriptionKeyNote || 'coins',
     });
     const benefits = Array.isArray(sub.benefits) ? sub.benefits : [];
-    let bonus = 0;
-    for (const b of benefits) {
+    пусть бонус = 0;
+    для (константа b преимуществ) {
       const low = String(b).toLowerCase();
       const m = low.match(/(\d+)\s*волчат/);
       if (m) bonus += parseInt(m[1], 10);
@@ -89,15 +89,15 @@ module.exports = async function handler(req, res) {
       }
     }
     if (bonus > 0) await put('/users/' + buyerUid + '/coins', (await coinsOf(buyerUid)) + bonus);
-    return bonus;
+    возврат бонуса;
   }
 
   async function deliverGift(toUid, fromUid, fromName, gift, message, currency, price) {
     await push('/users/' + toUid + '/collection', {
-      giftId: gift.giftId || gift.id || null, giftName: gift.giftName || gift.name || 'Подарок',
+      GiftId: Gift.giftId || Gift.id || null, GiftName: Gift.giftName || подарок.имя || 'Подарок',
       giftImage: gift.giftImage || gift.image || '', from: fromUid, fromName: fromName || '',
       to: toUid, message: message || '', time: Date.now(), price: price || 0,
-      currency: currency, status: 'delivered',
+      валюта: валюта, статус: 'доставлено',
     });
   }
 
@@ -109,7 +109,7 @@ module.exports = async function handler(req, res) {
       const gift = await get('/store/gifts/' + giftId);
       if (!gift || !gift.coinPrice) return res.status(404).json({ error: 'подарок не найден' });
       const bal = await coinsOf(uid);
-      if (bal < gift.coinPrice) return res.status(402).json({ error: 'Недостаточно волчат' });
+      if (bal < Gift.coinPrice) return res.status(402).json({ error: 'Недостаточно волчат' });
       const name = (await get('/users/' + uid + '/username')) || 'Пользователь';
       await put('/users/' + uid + '/coins', bal - gift.coinPrice);
       await deliverGift(recipientUid, uid, name, { giftId, giftName: gift.name, giftImage: gift.image }, String(message || '').slice(0, 200), 'coins', gift.coinPrice);
@@ -129,7 +129,7 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, balance: bal + price });
     }
 
-    // ---- подписка за волчата ----
+    // ---- подписка на волчата ----
     if (action === 'buySub') {
       const { subId } = body;
       if (!ID_RE.test(subId || '')) return res.status(400).json({ error: 'bad request' });
@@ -142,7 +142,7 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, bonus, balance: (await coinsOf(uid)) });
     }
 
-    // ---- ADMIN: одобрение или отклонение покупки за реальные деньги ----
+    // ---- АДМИН: одобрение или отклонение покупки за реальные деньги ----
     if (action === 'approve' || action === 'reject') {
       if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
       const { pendingId } = body;
@@ -170,7 +170,7 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, status: 'approved' });
     }
 
-    // ---- ADMIN: выдать волчата ----
+    // ---- АДМИН: выдать волчата ----
     if (action === 'adminGive') {
       if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
       const { targetUid, amount, reason } = body;
