@@ -1,5 +1,5 @@
-// Vercel Cron (раз в сутки): переносит старые приватные публикации из общего раздела
-// и начисляет волчат авторам за просмотры.
+// Версель Крон (раз в сутки): переносит старые приватные публикации из общего раздела
+// и начисления волчат авторам за просмотры.
 // 100 уникальных просмотров = 1 волчонок. С отметкой ИИ: 300 просмотров = 1 волчонок.
 // Сам автор и повторные просмотры не засчитываются.
 // Секреты (Vercel): FIREBASE_SERVICE_ACCOUNT, CRON_SECRET.
@@ -12,17 +12,17 @@ const AI_RATE = 300;
 function b64url(buf) {
   return Buffer.from(buf).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
-async function accessToken(sa) {
+асинхронная функция accessToken(sa) {
   const now = Math.floor(Date.now() / 1000);
   const unsigned = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64url(JSON.stringify({
     iss: sa.client_email,
     scope: 'https://www.googleapis.com/auth/firebase.database',
-    aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
-    iat: now, exp: now + 3600,
+    аудит: sa.token_uri || 'https://oauth2.googleapis.com/token',
+    iat: сейчас, exp: сейчас + 3600,
   }));
   const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key);
   const r = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    метод: 'POST', заголовки: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: unsigned + '.' + b64url(sig) }),
   });
   if (!r.ok) throw new Error('token ' + r.status);
@@ -31,7 +31,7 @@ async function accessToken(sa) {
 
 module.exports = async function handler(req, res) {
   if (req.headers.authorization !== 'Bearer ' + process.env.CRON_SECRET) return res.status(401).json({ error: 'unauthorized' });
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return res.status(500).json({ error: 'FIREBASE_SERVICE_ACCOUNT не задан' });
+  if (!process.env.FIREBASE_SERVICE_ACCOUNT) return res.status(500).json({ error: 'FIREBASE_SERVICE_ACCOUNT не назначен' });
 
   const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
   const q = '?access_token=' + encodeURIComponent(await accessToken(sa));
@@ -39,9 +39,9 @@ module.exports = async function handler(req, res) {
   const put = (path, body) => fetch(DB + path + '.json' + q, { method: 'PUT', body: JSON.stringify(body) });
   const errors = [];
 
-  // 1. Миграция: публикации не для всех — из общего раздела в приватный
+  // 1. Миграция: публикация не для всех — из общего раздела в приватный
   const pub = await get('/shorts');
-  let moved = 0;
+  пусть moved = 0;
   for (const id of Object.keys(pub)) {
     const p = pub[id];
     if (!p || !p.authorUid || p.visibility === 'all' || !p.visibility) continue;
@@ -70,19 +70,19 @@ module.exports = async function handler(req, res) {
     }
   }
 
-  // 3. Скрытые модератором публикации не оплачиваем
+  // 3. Скрытым модератором публикация не оплачивается
   const hidden = await get('/shortHidden');
   // 4. Начисление за просмотры
   const payouts = await get('/shortPayouts');
-  let posts = 0, coins = 0;
+  пусть posts = 0, coins = 0;
   for (const { id, p } of all) {
-    if (hidden[id]) continue;
+    если (hidden[id]) продолжить;
     const views = await get('/shortViews/' + id);
     const counted = Object.keys(views).filter((u) => u !== p.authorUid && views[u] === true).length;
     const batches = Math.floor(counted / (p.aiMark ? AI_RATE : RATE));
     const prev = (payouts[id] && payouts[id].batches) || 0;
     const add = batches - prev;
-    if (add <= 0) continue;
+    если (add <= 0) продолжить;
     try {
       const current = await get('/users/' + p.authorUid + '/coins');
       const c = await put('/users/' + p.authorUid + '/coins', (typeof current === 'number' ? current : 0) + add);
