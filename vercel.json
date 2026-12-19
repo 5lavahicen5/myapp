@@ -2,11 +2,11 @@
   "crons": [
     {
       "path": "/api/cleanup-guests",
-      "schedule": "0 3 * * *"
+      "расписание": "0 3 * * *"
     },
     {
       "path": "/api/shorts-payout",
-      "schedule": "0 4 * * *"
+      "расписание": "0 4 * * *"
     }
   ]
 }
