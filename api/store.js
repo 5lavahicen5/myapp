@@ -170,6 +170,82 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, status: 'approved' });
     }
 
+    // ---- АДМИН: публикация «на стороне» (видны друзья автора до решений) ----
+    if (action === 'approvePending' || action === 'markAiPending' || action === 'removePending') {
+      if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
+      const {postId, причина} = тело;
+      if (!ID_RE.test(postId || '')) return res.status(400).json({ error: 'bad request' });
+      const p = await get('/shortsPending/' + postId);
+      if (!p) return res.status(404).json({ error: 'не найдено' });
+      if (action === 'removePending') {
+        await put('/shortsPending/' + postId + '/removed', { reason: String(reason || '18+').slice(0, 80), by: uid, time: Date.now() });
+        await put('/shortsPending/' + postId + '/url', null);
+        await put('/shortsPending/' + postId + '/media', null);
+        return res.status(200).json({ ok: true, status: 'removed' });
+      }
+      if (p.removed) return res.status(409).json({ error: 'публикация уже удалена' });
+      const media = Array.isArray(p.media)? p.media.slice(0, 10) : [];
+      const pub = {
+        authorUid: p.authorUid, authorName: p.authorName || '', title: String(p.title || '').slice(0, 100), url: p.url || (media[0] && media[0].url) || '',
+        publicId: p.publicId || null, kind: p.kind || 'image', media,
+        описание: String(p.description || '').slice(0, 300),
+        хэштеги: Array.isArray(p.hashtags) ? p.hashtags.slice(0, 10) : [],
+        visibility: ['all', 'followers', 'me'].includes(p.visibility) ? p.visibility : 'all',
+        aiMark: action === 'markAiPending' ? true : !!p.aiMark,
+        commentsOff: !!p.commentsOff, likesHidden: !!p.likesHidden,
+        теги: Array.isArray(p.tags) ? p.tags : [], время: p.time || Date.now(),
+        skippedCheck: !!p.skippedCheck, reviewed: true, reviewedBy: uid
+      };
+      const path = pub.visibility === 'followers' ? '/shortsFollowers/' + pub.authorUid + '/' + postId
+                 : (pub.visibility === 'me' ? '/shortsPrivate/' + pub.authorUid + '/' + postId : '/shorts/' + postId);
+      await put(path, pub);
+      await put('/shortsPending/' + postId, null);
+      const viewers = Object.keys(p.friends || {}).concat([p.authorUid]);
+      for (const v of viewers) { await put('/pendingFor/' + v + '/' + postId, null); }
+      return res.status(200).json({ ok: true, status: 'published', path });
+    }
+
+    // ---- АДМИН: в свою очередь вручную проверяю шорты ----
+    if (action === 'approveReview' || action === 'rejectReview') {
+      if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
+      const { reviewId } = body;
+      if (!ID_RE.test(reviewId || '')) return res.status(400).json({ error: 'bad request' });
+      const r = await get('/reviewQueue/' + reviewId);
+      if (!r) return res.status(404).json({ error: 'не найдено' });
+      if (r.status !== 'pending') return res.status(409).json({ error: 'уже обработано: ' + r.status });
+      if (action === 'rejectReview') {
+        await put('/reviewQueue/' + reviewId + '/status', 'rejected');
+        return res.status(200).json({ ok: true, status: 'rejected' });
+      }
+      const media = Array.isArray(r.media)? r.media.slice(0, 10) : [];
+      if (!media.length || !media[0].url) return res.status(400).json({ error: 'в заявке нет файлов' });
+      const post = {
+        authorUid: r.authorUid, authorName: r.authorName || '', title: String(r.title || '').slice(0, 100),
+        url: media[0].url, publicId: media[0].publicId || null, kind: media[0].kind || 'image',
+        медиа, описание: String(r.description || '').slice(0, 300),
+        хэштеги: Array.isArray(r.hashtags) ? r.hashtags.slice(0, 10) : [],
+        visibility: ['all', 'followers', 'me'].includes(r.visibility) ? r.visibility : 'all',
+        aiMark: !!r.aiMark, commentsOff: !!r.commentsOff, likesHidden: !!r.likesHidden,
+        время: Date.now(), reviewed: true, reviewedBy: uid
+      };
+      const path = post.visibility === 'followers' ? '/shortsFollowers/' + post.authorUid
+                 : (post.visibility === 'me' ? '/shortsPrivate/' + post.authorUid : '/shorts');
+      await push(path, post);
+      await put('/reviewQueue/' + reviewId + '/status', 'approved');
+      await put('/reviewQueue/' + reviewId + '/approvedBy', uid);
+      return res.status(200).json({ ok: true, status: 'approved' });
+    }
+
+    // ---- АДМИН: мут аккаунта (нельзя публиковать в Шортс) ----
+    if (action === 'setMute') {
+      if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
+      const { targetUid, muted } = body;
+      if (!ID_RE.test(targetUid || '') || typeof muted !== 'boolean') return res.status(400).json({ error: 'bad request' });
+      await put('/users/' + targetUid + '/muted', muted);
+      await push('/adminLogs/mute', { target: targetUid, muted, by: uid, time: Date.now() });
+      return res.status(200).json({ ok: true, muted });
+    }
+
     // ---- АДМИН: выдать волчата ----
     if (action === 'adminGive') {
       if (!(await isAdmin(uid))) return res.status(403).json({ error: 'только админ' });
