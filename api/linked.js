@@ -48,21 +48,20 @@ async function verifyId(idToken) {
   });
   if (!r.ok) return null;
   const u = ((await r.json()).users || [])[0];
-  return u && u.localId ? u.localId : null;
+  return u && u.localId ? { uid: u.localId, email: u.email || '' } : null;
 }
 
-// Проверка пароля владельца аккаунта через Firebase Auth (сам пароль нигде не сохраняется)
-async function verifyPassword(uid, password, tok) {
-  if (typeof password !== 'string' || !password) return false;
-  const username = await dbGet('/users/' + uid + '/username', tok);
-  if (!username) return false;
+// Проверка пароля через Firebase Auth. Email берётся из самого аккаунта (как при регистрации),
+// а не строится из логина, потому что регистрация приводит логин к виду «буквы и цифры».
+async function verifyPassword(email, password) {
+  if (typeof password !== 'string' || !password || !email) return false;
   const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + WEB_KEY, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: username + '@wolf.local', password: password, returnSecureToken: false }),
+    body: JSON.stringify({ email: email, password: password, returnSecureToken: false }),
   });
   if (!r.ok) return false;
   const d = await r.json();
-  return d.localId === uid;
+  return !!d.localId;
 }
 
 // ---------- база (через сервисный аккаунт) ----------
@@ -120,8 +119,10 @@ module.exports = async function handler(req, res) {
 
   const idToken = (req.headers.authorization || '').replace(/^Bearer /, '');
   if (!idToken) return res.status(401).json({ error: 'auth' });
-  const uid = await verifyId(idToken);
-  if (!uid) return res.status(401).json({ error: 'auth' });
+  const acc = await verifyId(idToken);
+  if (!acc) return res.status(401).json({ error: 'auth' });
+  const uid = acc.uid;
+  const email = acc.email;
 
   const body = req.body || {};
   const action = body.action;
@@ -133,7 +134,7 @@ module.exports = async function handler(req, res) {
   try {
     // ---- проверка пароля (вход в окно связывания) ----
     if (action === 'checkPassword') {
-      if (!(await verifyPassword(uid, body.password, tok))) return fail(res, 403, 'Неверный пароль');
+      if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
       return res.status(200).json({ ok: true });
     }
 
@@ -160,7 +161,7 @@ module.exports = async function handler(req, res) {
     if (action === 'request') {
       const target = String(body.target || '');
       if (!ID_RE.test(target) || target === uid) return fail(res, 400, 'Неверный аккаунт');
-      if (!(await verifyPassword(uid, body.password, tok))) return fail(res, 403, 'Неверный пароль');
+      if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
       const targetName = await dbGet('/users/' + target + '/username', tok);
       if (!targetName) return fail(res, 404, 'Аккаунт не найден');
       const mine = Object.keys((await dbGet('/userLinks/' + uid, tok)) || {});
@@ -194,7 +195,7 @@ module.exports = async function handler(req, res) {
         return res.status(200).json({ ok: true });
       }
 
-      if (!(await verifyPassword(uid, body.password, tok))) return fail(res, 403, 'Неверный пароль');
+      if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
 
       if (action === 'accept') {
         if (link.status !== 'pending' || link.requestedBy === uid) return fail(res, 400, 'Нельзя подтвердить');
@@ -219,7 +220,7 @@ module.exports = async function handler(req, res) {
       if (!ID_RE.test(id)) return fail(res, 400, 'Неверная связь');
       const link = await dbGet('/links/' + id, tok);
       if (!link || !isParty(link, uid) || link.status !== 'active') return fail(res, 400, 'Связь не активна');
-      if (!(await verifyPassword(uid, body.password, tok))) return fail(res, 403, 'Неверный пароль');
+      if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
       const changes = body.grants || {};
       const other = otherOf(link, uid);
       const changed = [];
