@@ -68,7 +68,8 @@ async function verifyPassword(email, password) {
 function q(tok) { return 'access_token=' + encodeURIComponent(tok); }
 async function dbGet(path, tok) {
   const r = await fetch(DB + path + '.json?' + q(tok));
-  return r.ok ? r.json() : null;
+  if (!r.ok) { console.log('dbGet: ошибка базы', r.status, path); return null; }
+  return r.json();
 }
 async function dbSet(path, tok, val) {
   return fetch(DB + path + '.json?' + q(tok), { method: 'PUT', body: JSON.stringify(val) });
