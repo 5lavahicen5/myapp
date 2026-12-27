@@ -301,9 +301,7 @@ module.exports = async function handler(req, res) {
       if (!link || !isParty(link, uid) || link.status !== 'active') return fail(res, 403, 'Связь не активна');
       const target = otherOf(link, uid);
       if (!(link.grants && link.grants[target] && link.grants[target].fullLogin === true)) return fail(res, 403, 'Полный вход не разрешён');
-      // Администраторов нельзя открыть через связь (и администраторы не входят через связь)
-      if (await dbGet('/admins/' + target, tok)) return fail(res, 403, 'Аккаунт администратора нельзя открыть через связь');
-      if (await dbGet('/admins/' + uid, tok)) return fail(res, 403, 'Администраторы не входят через связь');
+      // Администратор как зритель и как цель допускается, но только при личном разрешении fullLogin владельца аккаунта
       const cur = await dbGet('/viewerSessions/' + uid, tok);
       if (cur && cur.expiresAt > Date.now()) return fail(res, 400, 'Вы уже в аккаунте друга');
       const sessionId = crypto.randomBytes(16).toString('hex');
