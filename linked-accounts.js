@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var ACTION_NAMES = { sendMessage: 'Писать сообщения', readChats: 'Видеть список чатов' };
+  var ACTION_NAMES = { sendMessage: 'Писать сообщения', readChats: 'Видеть список чатов', readMessages: 'Читать сообщения', fullLogin: 'Полный вход (30 мин)' };
   var MAX = 5;
   var session = { password: '', data: null, pending: null };
 
@@ -198,6 +198,7 @@
         '<div style="font-size:12px;color:var(--text-secondary);margin-top:8px;">Что я могу делать от его имени (меняет он):</div>' +
         '<div>' + theirChips + '</div>' +
         '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">' +
+        (l.grantsTheirs && l.grantsTheirs.fullLogin ? '<button class="wl-btn ok" data-act="fullLogin" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">🔐 Войти полностью</button>' : '') +
         (l.grantsTheirs && (l.grantsTheirs.sendMessage || l.grantsTheirs.readChats) ? '<button class="wl-btn acc" data-act="enter" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">⚡ Перейти</button>' : '') +
         (l.grantsTheirs && l.grantsTheirs.sendMessage ? '<button class="wl-btn acc" data-act="write" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">✉️ Написать от его имени</button>' : '') +
         (l.grantsTheirs && l.grantsTheirs.readChats ? '<button class="wl-btn gray" data-act="chats" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">👁 Его чаты</button>' : '') +
@@ -220,6 +221,7 @@
         var id = b.getAttribute('data-id');
         if (act === 'add') return openFriendPicker();
         if (act === 'enter') return enterAccount(id, b.getAttribute('data-name'));
+        if (act === 'fullLogin') return startFullLogin(id, b.getAttribute('data-name'));
         if (act === 'write') return openWrite(id, b.getAttribute('data-name'));
         if (act === 'chats') return openChats(id, b.getAttribute('data-name'));
         if (act === 'accept' || act === 'reject' || act === 'cancel' || act === 'unlink') {
@@ -360,8 +362,9 @@
     });
   }
 
-  // ---------- переход в связанный аккаунт (с анимацией) ----------
-  // Это не вход в его аккаунт: открываются только разрешённые действия, через сервер.
+  // ---------- переход в аккаунт друга (с анимацией) ----------
+  // Экран аккаунта друга: его чаты и сообщения, отправка от его имени.
+  // Пароль не спрашивается: всё ограничено разрешениями, которые друг выбрал сам. Сервер проверяет каждое действие.
   function enterAccount(linkId, name) {
     injectCss();
     var letter = esc(String(name || '?').charAt(0).toUpperCase());
@@ -376,18 +379,22 @@
     setTimeout(function () { renderAccount(linkId, name); }, 1700);
   }
 
+  function linkOf(linkId) {
+    return ((session.data && session.data.links) || []).find(function (l) { return l.id === linkId; }) || {};
+  }
+
   function renderAccount(linkId, name) {
-    var link = (session.data && session.data.links || []).find(function (l) { return l.id === linkId; });
-    var can = (link && link.grantsTheirs) || {};
+    var link = linkOf(linkId);
+    var can = link.grantsTheirs || {};
     panel().innerHTML = header('Аккаунт: ' + name) +
-      '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Вы действуете от его имени в пределах разрешённого. Все действия видны в журнале.</div>' +
-      '<div id="wlBody" style="text-align:center;color:var(--text-secondary);padding:12px;">⏳ Загрузка...</div>' +
+      '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Вы в аккаунте друга. Действия только по его разрешениям.</div>' +
+      '<div id="wlBody" style="color:var(--text-secondary);text-align:center;padding:12px;">⏳ Загрузка чатов...</div>' +
       '<div style="margin-top:10px;"><button class="wl-btn gray" id="wlBack">← Вернуться в свой аккаунт</button></div>' +
       '<div class="wl-msg" id="wlMsg"></div>';
     bindClose();
     document.getElementById('wlBack').onclick = loadMain;
-    if (!can.readChats && !can.sendMessage) {
-      document.getElementById('wlBody').textContent = 'Нет разрешённых действий';
+    if (!can.readChats) {
+      document.getElementById('wlBody').textContent = 'Друг не разрешил видеть список чатов';
       return;
     }
     api({ action: 'act', linkId: linkId, kind: 'readChats', chatId: '' }).then(function (r) {
@@ -395,34 +402,163 @@
       if (!body) return;
       if (!r.ok) { body.textContent = '❌ ' + (r.d.error || 'Нет доступа'); return; }
       var chats = r.d.chats || [];
-      if (!can.sendMessage) {
-        body.style.textAlign = 'left';
-        body.innerHTML = chats.length ? chats.map(function (c, i) {
-          return '<div class="wl-row" style="animation-delay:' + (i * 60) + 'ms">' + esc(c.name) + '</div>';
-        }).join('') : 'Чатов нет';
-        return;
-      }
+      if (!chats.length) { body.textContent = 'Чатов нет'; return; }
       body.style.textAlign = 'left';
-      body.innerHTML = (chats.length
-        ? '<select id="wlChat" class="wl-in">' + chats.map(function (c) {
-            return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>';
-          }).join('') + '</select>'
-        : 'Чатов нет') +
-        '<textarea id="wlText" class="wl-in" rows="3" placeholder="Сообщение от его имени"></textarea>' +
-        (chats.length ? '<div style="margin-top:8px;text-align:right;"><button class="wl-btn acc" id="wlSend">Отправить</button></div>' : '');
-      var send = document.getElementById('wlSend');
-      if (send) send.onclick = function () {
-        var text = document.getElementById('wlText').value.trim();
-        if (!text) return msg('Введите текст', false);
-        msg('⏳ Отправляем...', true);
-        api({ action: 'act', linkId: linkId, kind: 'sendMessage', chatId: document.getElementById('wlChat').value, text: text }).then(function (res) {
-          if (!res.ok) return msg('❌ ' + (res.d.error || 'Ошибка'), false);
-          msg('✅ Отправлено от имени ' + name, true);
-          document.getElementById('wlText').value = '';
-        });
-      };
+      body.innerHTML = chats.map(function (c, i) {
+        return '<div class="wl-row wl-chat" style="animation-delay:' + (i * 50) + 'ms;cursor:pointer;" data-chat="' + esc(c.id) + '" data-name="' + esc(c.name) + '">' +
+          '<b>' + esc(c.name) + '</b> <span style="font-size:11px;color:var(--text-secondary);">' + (c.type === 'group' ? 'группа' : 'личный') + '</span></div>';
+      }).join('');
+      body.querySelectorAll('.wl-chat').forEach(function (el) {
+        el.onclick = function () { openAccountChat(linkId, name, el.getAttribute('data-chat'), el.getAttribute('data-name')); };
+      });
     });
   }
+
+  var KIND_LABEL = { image: '📷 Фото', video: '🎬 Видео', voice: '🎤 Голосовое', circle: '⭕ Кружок', sticker: '🎨 Стикер' };
+
+  function openAccountChat(linkId, name, chatId, chatName) {
+    var link = linkOf(linkId);
+    var can = link.grantsTheirs || {};
+    var me = link.other;
+    panel().innerHTML = header(chatName) +
+      '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">От имени: ' + esc(name) + '</div>' +
+      '<div id="wlMsgs" style="max-height:48vh;overflow-y:auto;padding:4px;">⏳ Загрузка...</div>' +
+      (can.sendMessage
+        ? '<textarea id="wlText" class="wl-in" rows="2" placeholder="Сообщение от его имени"></textarea>' +
+          '<div style="margin-top:6px;text-align:right;"><button class="wl-btn acc" id="wlSend">Отправить</button></div>'
+        : '<div style="font-size:12px;color:var(--text-secondary);">Отправка сообщений не разрешена</div>') +
+      '<div style="margin-top:8px;display:flex;gap:6px;"><button class="wl-btn gray" id="wlBackChats">← Чаты</button>' +
+      '<button class="wl-btn gray" id="wlRefresh">⟳ Обновить</button></div>' +
+      '<div class="wl-msg" id="wlMsg"></div>';
+    bindClose();
+    document.getElementById('wlBackChats').onclick = function () { renderAccount(linkId, name); };
+    document.getElementById('wlRefresh').onclick = function () { loadMessages(); };
+
+    function loadMessages() {
+      api({ action: 'act', linkId: linkId, kind: 'readMessages', chatId: chatId }).then(function (r) {
+        var box = document.getElementById('wlMsgs');
+        if (!box) return;
+        if (!r.ok) { box.textContent = '❌ ' + (r.d.error || 'Нет доступа'); return; }
+        var list = r.d.messages || [];
+        if (!list.length) { box.textContent = 'Сообщений пока нет'; return; }
+        box.innerHTML = list.map(function (m) {
+          var mine = m.senderId === me;
+          var text = m.text ? esc(m.text) : esc(KIND_LABEL[m.kind] || '📎 Медиа');
+          return '<div style="display:flex;justify-content:' + (mine ? 'flex-end' : 'flex-start') + ';margin:4px 0;">' +
+            '<div style="max-width:78%;padding:8px 12px;border-radius:14px;font-size:14px;background:' + (mine ? 'var(--accent)' : 'var(--bg-element)') + ';color:' + (mine ? '#fff' : 'var(--text)') + ';">' +
+            (mine ? '' : '<div style="font-size:11px;opacity:.7;">' + esc(m.senderName) + '</div>') +
+            text + '</div></div>';
+        }).join('');
+        box.scrollTop = box.scrollHeight;
+      });
+    }
+    loadMessages();
+
+    var send = document.getElementById('wlSend');
+    if (send) send.onclick = function () {
+      var text = document.getElementById('wlText').value.trim();
+      if (!text) return msg('Введите текст', false);
+      msg('⏳ Отправляем...', true);
+      api({ action: 'act', linkId: linkId, kind: 'sendMessage', chatId: chatId, text: text }).then(function (res) {
+        if (!res.ok) return msg('❌ ' + (res.d.error || 'Ошибка'), false);
+        document.getElementById('wlText').value = '';
+        msg('✅ Отправлено', true);
+        loadMessages();
+      });
+    };
+  }
+
+  // ---------- полный вход в аккаунт друга (сессия 30 минут) ----------
+  // Пароль не спрашивается: вход выдаёт сервер по разрешению fullLogin, которое друг выбрал заранее.
+  // Администраторов сервер не пускает. Сессия закрывается сама через 30 минут или кнопкой «Вернуться».
+  var SESS_KEY = 'wolfLinkSession';
+  var returning = false;
+
+  function getSess() {
+    try { return JSON.parse(localStorage.getItem(SESS_KEY) || 'null'); } catch (e) { return null; }
+  }
+
+  function sessPost(body) {
+    return fetch('/api/linked', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); });
+  }
+
+  function startFullLogin(linkId, name) {
+    panel().innerHTML = header('Войти в аккаунт') +
+      '<div style="font-size:14px;line-height:1.5;">Вы войдёте в аккаунт «' + esc(name) + '» на 30 минут.<br>' +
+      'Пароль не нужен. Друг получит уведомление. Сессия закроется сама, или вы вернётесь раньше кнопкой «Вернуться».</div>' +
+      '<div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">' +
+        '<button class="wl-btn gray" id="wlNo">Отмена</button>' +
+        '<button class="wl-btn ok" id="wlYes">Войти на 30 мин</button></div>' +
+      '<div class="wl-msg" id="wlMsg"></div>';
+    bindClose();
+    document.getElementById('wlNo').onclick = loadMain;
+    document.getElementById('wlYes').onclick = function () {
+      msg('⏳ Входим...', true);
+      api({ action: 'startFullLogin', linkId: linkId }).then(function (r) {
+        if (!r.ok) return msg('❌ ' + (r.d.error || 'Ошибка'), false);
+        // Сохраняем билет возврата до смены входа: без него не вернуться в свой аккаунт
+        localStorage.setItem(SESS_KEY, JSON.stringify({
+          sessionId: r.d.sessionId, ticket: r.d.ticket, expiresAt: r.d.expiresAt, targetName: r.d.targetName
+        }));
+        return firebase.auth().signInWithCustomToken(r.d.token).then(function () { location.reload(); });
+      }).catch(function (e) {
+        localStorage.removeItem(SESS_KEY);
+        msg('❌ Не удалось войти: ' + ((e && e.message) || ''), false);
+      });
+    };
+  }
+
+  // Баннер сессии: виден сверху на всех экранах, пока вы в аккаунте друга
+  function sessionBanner() {
+    var s = getSess();
+    if (!s || document.getElementById('wlSessBar')) return;
+    var bar = document.createElement('div');
+    bar.id = 'wlSessBar';
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99800;background:#7d3c98;color:#fff;padding:8px 12px;padding-top:calc(8px + env(safe-area-inset-top,0px));display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.4);';
+    bar.innerHTML = '<span id="wlSessText">🔐 Вы в аккаунте «' + esc(s.targetName) + '»</span>' +
+      '<button id="wlSessBack" style="border:none;border-radius:60px;padding:6px 12px;background:#fff;color:#7d3c98;font-weight:700;">Вернуться</button>';
+    document.body.appendChild(bar);
+    document.getElementById('wlSessBack').onclick = function () { returnHome(); };
+
+    function tick() {
+      var left = Math.max(0, s.expiresAt - Date.now());
+      var m = Math.floor(left / 60000), sec = Math.floor((left % 60000) / 1000);
+      var el = document.getElementById('wlSessText');
+      if (el) el.textContent = '🔐 «' + s.targetName + '» · ' + m + ':' + (sec < 10 ? '0' : '') + sec;
+      if (left <= 0) returnHome('Время сессии вышло');
+    }
+    tick();
+    setInterval(tick, 1000);
+    // Раз в минуту спрашиваем сервер: друг мог завершить сессию
+    setInterval(function () {
+      sessPost({ action: 'checkSession', sessionId: s.sessionId, ticket: s.ticket }).then(function (r) {
+        if (r.ok && r.d && r.d.active === false) returnHome('Сессию завершил друг');
+      }).catch(function () {});
+    }, 60000);
+  }
+
+  function returnHome(reason) {
+    var s = getSess();
+    if (!s || returning) return;
+    returning = true;
+    var el = document.getElementById('wlSessText');
+    if (el) el.textContent = '⏳ Возвращаем в ваш аккаунт…';
+    sessPost({ action: 'endSession', sessionId: s.sessionId, ticket: s.ticket }).then(function (r) {
+      if (!r.ok || !r.d.token) throw new Error((r.d && r.d.error) || 'не удалось вернуть вход');
+      localStorage.removeItem(SESS_KEY);
+      return firebase.auth().signInWithCustomToken(r.d.token).then(function () { location.reload(); });
+    }).catch(function (e) {
+      returning = false;
+      if (el) el.textContent = '❌ ' + ((e && e.message) || 'Ошибка возврата') + ' — нажмите «Вернуться» ещё раз';
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sessionBanner);
+  else sessionBanner();
 
   // ---------- долгое нажатие на свою аватарку ----------
   // Зона — вся аватарка в верхней панели (.user-info): и кружок #myAvatar, и картинка внутри.
