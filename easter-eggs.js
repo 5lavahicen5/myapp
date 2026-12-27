@@ -126,8 +126,7 @@
   }
 
   // Админ-панель: вызывается из вкладки «🥚 Пасхалки». render — функция вывода HTML.
-  window.wolfEggsPanel = function (render) {
-    if (!window.__shIsAdmin) { render('<div style="padding:20px;color:var(--text-secondary);">Нет доступа</div>'); return; }
+  function renderEggs(render) {
     var effectOptions = function (cur) {
       return Object.keys(EFFECTS).map(function (k) {
         return '<option value="' + k + '"' + (k === cur ? ' selected' : '') + '>' + EFFECTS[k] + '</option>';
@@ -159,6 +158,18 @@
       '</div><div id="wolfEggMsg" style="font-size:12px;margin-top:8px;"></div>');
 
     setTimeout(bindPanel, 0);
+  }
+
+  // Право проверяем по базе (admins/<uid>), а не по флагу, который ставится только в панели Шортс
+  window.wolfEggsPanel = function (render) {
+    var user = window.firebase && firebase.auth && firebase.auth().currentUser;
+    var check = user && firebase.database
+      ? firebase.database().ref('admins/' + user.uid).once('value').then(function (s) { return !!s.val(); }).catch(function () { return false; })
+      : Promise.resolve(!!window.__shIsAdmin);
+    check.then(function (ok) {
+      if (!ok) { render('<div style="padding:20px;color:var(--text-secondary);">Нет доступа</div>'); return; }
+      renderEggs(render);
+    });
   };
 
   function msg(text, ok) {
