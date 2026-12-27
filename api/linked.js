@@ -15,8 +15,13 @@ const MAX_TEXT = 1000;
 // Что можно выдать другому аккаунту. Новые действия добавляются только сюда и в обработчик act.
 const ACTIONS = {
   sendMessage: 'Писать сообщения в чатах',
-  readChats: 'Видеть список чатов'
+  readChats: 'Видеть список чатов',
+  readMessages: 'Читать сообщения в чатах',
+  fullLogin: 'Полный вход в мой аккаунт (30 мин)'
 };
+const SESSION_MIN = 30;
+// Действия «от имени» (act) — только эти. fullLogin сюда не входит: это отдельный сценарий.
+const ACT_KINDS = ['sendMessage', 'readChats', 'readMessages'];
 
 const ID_RE = /^[-A-Za-z0-9_]{1,128}$/;
 
@@ -71,6 +76,11 @@ async function dbGet(path, tok) {
   if (!r.ok) { console.log('dbGet: ошибка базы', r.status, path, (await r.text()).slice(0, 200)); return null; }
   return r.json();
 }
+async function dbGetQuery(path, tok, query) {
+  const r = await fetch(DB + path + '.json?' + q(tok) + '&' + query);
+  if (!r.ok) { console.log('dbGetQuery: ошибка базы', r.status, path); return null; }
+  return r.json();
+}
 async function dbSet(path, tok, val) {
   return fetch(DB + path + '.json?' + q(tok), { method: 'PUT', body: JSON.stringify(val) });
 }
@@ -113,11 +123,52 @@ async function removeLink(id, link, tok) {
   await dbDel('/userLinks/' + link.p2 + '/' + id, tok);
 }
 
+function sha256(x) { return crypto.createHash('sha256').update(String(x)).digest('hex'); }
+
+// Пользовательский токен входа (как в admin-login.js): подписывается сервисным аккаунтом
+function customToken(sa, uid) {
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64url(JSON.stringify({
+    iss: sa.client_email, sub: sa.client_email,
+    aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+    iat: now, exp: now + 3600, uid: uid,
+  }));
+  const sig = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key);
+  return unsigned + '.' + b64url(sig);
+}
+
+// Проверка и возврат по билету (без пароля и без входа в аккаунт)
+async function sessionAction(res, body) {
+  const sid = String(body.sessionId || ''), ticket = String(body.ticket || '');
+  if (!ID_RE.test(sid) || !ticket) return fail(res, 400, 'Неверная сессия');
+  const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+  const tok = await accessToken(sa);
+  const s = await dbGet('/linkSessions/' + sid, tok);
+  if (!s || sha256(ticket) !== s.ticketHash) return fail(res, 403, 'Неверный билет');
+  if (body.action === 'checkSession') {
+    return res.status(200).json({ active: !s.ended && s.expiresAt > Date.now(), expiresAt: s.expiresAt });
+  }
+  // endSession: закрываем сессию и возвращаем вход в свой аккаунт
+  if (!s.ended) {
+    await dbSet('/linkSessions/' + sid + '/ended', tok, true);
+    const cur = await dbGet('/viewerSessions/' + s.viewer, tok);
+    if (cur && cur.sessionId === sid) await dbDel('/viewerSessions/' + s.viewer, tok);
+    await notify(s.target, '🔐 Вход через связь завершён', 'Сессия в вашем аккаунте закрыта.');
+    await dbPush('/linkLogs/' + s.target, tok, { by: s.viewer, kind: 'endSession', time: Date.now() });
+  }
+  return res.status(200).json({ token: customToken(sa, s.viewer) });
+}
+
 module.exports = async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'method' });
   if (!process.env.FIREBASE_SERVICE_ACCOUNT) return res.status(500).json({ error: 'server' });
 
+  const early = req.body || {};
+  if (early.action === 'endSession' || early.action === 'checkSession') {
+    try { return await sessionAction(res, early); }
+    catch (e) { console.log('session error', e && e.message); return res.status(500).json({ error: 'server' }); }
+  }
   const idToken = (req.headers.authorization || '').replace(/^Bearer /, '');
   if (!idToken) return res.status(401).json({ error: 'auth' });
   const acc = await verifyId(idToken);
@@ -242,11 +293,53 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, changed: changed.length });
     }
 
+    // ---- полный вход в аккаунт друга (только по его разрешению fullLogin) ----
+    if (action === 'startFullLogin') {
+      const id = String(body.linkId || '');
+      if (!ID_RE.test(id)) return fail(res, 400, 'Неверная связь');
+      const link = await dbGet('/links/' + id, tok);
+      if (!link || !isParty(link, uid) || link.status !== 'active') return fail(res, 403, 'Связь не активна');
+      const target = otherOf(link, uid);
+      if (!(link.grants && link.grants[target] && link.grants[target].fullLogin === true)) return fail(res, 403, 'Полный вход не разрешён');
+      // Администраторов нельзя открыть через связь (и администраторы не входят через связь)
+      if (await dbGet('/admins/' + target, tok)) return fail(res, 403, 'Аккаунт администратора нельзя открыть через связь');
+      if (await dbGet('/admins/' + uid, tok)) return fail(res, 403, 'Администраторы не входят через связь');
+      const cur = await dbGet('/viewerSessions/' + uid, tok);
+      if (cur && cur.expiresAt > Date.now()) return fail(res, 400, 'Вы уже в аккаунте друга');
+      const sessionId = crypto.randomBytes(16).toString('hex');
+      const ticket = crypto.randomBytes(32).toString('hex');
+      const expiresAt = Date.now() + SESSION_MIN * 60 * 1000;
+      await dbSet('/linkSessions/' + sessionId, tok, { viewer: uid, target: target, linkId: id, ticketHash: sha256(ticket), createdAt: Date.now(), expiresAt: expiresAt, ended: false });
+      await dbSet('/viewerSessions/' + uid, tok, { sessionId: sessionId, expiresAt: expiresAt });
+      const me = (await dbGet('/users/' + uid + '/username', tok)) || 'Пользователь';
+      const targetName = (await dbGet('/users/' + target + '/username', tok)) || 'Пользователь';
+      await notify(target, '🔐 Вход в ваш аккаунт', me + ' вошёл в ваш аккаунт через связь на ' + SESSION_MIN + ' мин.');
+      await dbPush('/linkLogs/' + target, tok, { by: uid, kind: 'fullLogin', time: Date.now() });
+      const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+      return res.status(200).json({ token: customToken(sa, target), sessionId: sessionId, ticket: ticket, expiresAt: expiresAt, targetName: targetName });
+    }
+
+    // ---- друг завершает все сессии в свой аккаунт (нужен пароль) ----
+    if (action === 'revokeSessions') {
+      if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
+      const list = (await dbGetQuery('/linkSessions', tok, 'orderBy=%22target%22&equalTo=%22' + encodeURIComponent(uid) + '%22')) || {};
+      let n = 0;
+      for (const sid of Object.keys(list)) {
+        const x = list[sid];
+        if (!x || x.ended) continue;
+        await dbSet('/linkSessions/' + sid + '/ended', tok, true);
+        await dbDel('/viewerSessions/' + x.viewer, tok);
+        n++;
+      }
+      await notify(uid, '🔐 Сессии завершены', 'Все входы через связь закрыты.');
+      return res.status(200).json({ ok: true, revoked: n });
+    }
+
     // ---- действие от имени связанного аккаунта ----
     if (action === 'act') {
       const id = String(body.linkId || '');
       const kind = String(body.kind || '');
-      if (!ID_RE.test(id) || !ACTIONS[kind]) return fail(res, 400, 'Неверное действие');
+      if (!ID_RE.test(id) || !ACT_KINDS.includes(kind)) return fail(res, 400, 'Неверное действие');
       const link = await dbGet('/links/' + id, tok);
       if (!link || !isParty(link, uid) || link.status !== 'active') return fail(res, 403, 'Связь не активна');
       const actingAs = otherOf(link, uid);
@@ -272,6 +365,23 @@ module.exports = async function handler(req, res) {
         await dbPush('/linkLogs/' + actingAs, tok, { by: uid, kind: kind, time: Date.now() });
         await notify(actingAs, '👁 Ваш список чатов', me + ' открыл список чатов от вашего имени.');
         return res.status(200).json({ chats: mine });
+      }
+
+      // readMessages: последние 50 сообщений чата, где состоит владелец аккаунта
+      if (kind === 'readMessages') {
+        const chatId = String(body.chatId || '');
+        if (!ID_RE.test(chatId)) return fail(res, 400, 'Неверный чат');
+        const chat = await dbGet('/chats/' + chatId, tok);
+        if (!chat || !chat.participants || !chat.participants[actingAs]) return fail(res, 403, 'Чат недоступен от этого аккаунта');
+        const raw = (await dbGetQuery('/messages/' + chatId, tok, 'orderBy=%22%24key%22&limitToLast=50')) || {};
+        const list = Object.keys(raw).map(function (k) {
+          const m = raw[k] || {};
+          if (m.visibleTo && typeof m.visibleTo === 'object' && !m.visibleTo[actingAs]) return null;
+          const kindOf = m.imageUrl ? 'image' : m.videoUrl ? 'video' : m.voiceUrl ? 'voice' : m.circleUrl ? 'circle' : (m.stickerUrl || m.sticker) ? 'sticker' : '';
+          return { id: k, text: String(m.text || ''), senderId: String(m.senderId || ''), senderName: String(m.senderName || ''), time: m.time || 0, kind: kindOf };
+        }).filter(Boolean).sort(function (a, b) { return a.time - b.time; });
+        await dbPush('/linkLogs/' + actingAs, tok, { by: uid, kind: kind, chatId: chatId, time: Date.now() });
+        return res.status(200).json({ messages: list });
       }
 
       // sendMessage: чат должен быть, и в нём должен состоять владелец аккаунта
