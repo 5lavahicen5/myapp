@@ -266,15 +266,16 @@
       snap.forEach(function (c) {
         var v = c.val() || {};
         if (v.type === 'group' || !v.participants || !v.participants[me]) return;
-        Object.keys(v.participants).forEach(function (p) { if (p !== me && partners.indexOf(p) < 0) partners.push(p); });
+        Object.keys(v.participants).forEach(function (p) { if (p !== me && p !== 'ai_assistant' && partners.indexOf(p) < 0) partners.push(p); });
       });
       return Promise.all(partners.map(function (uid) {
-        return firebase.database().ref('users/' + uid + '/username').once('value').then(function (s) {
-          return { uid: uid, name: s.val() || 'Пользователь' };
+        return firebase.database().ref('users/' + uid).once('value').then(function (s) {
+          var v = s.val();
+          return v ? { uid: uid, name: v.username || 'Пользователь' } : null;
         });
       }));
     }).then(function (list) {
-      var rows = (list || []).filter(function (p) { return !linked[p.name]; });
+      var rows = (list || []).filter(function (p) { return p && !linked[p.name]; });
       var html = header('Выберите друга') +
         '<div style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">Друг получит запрос и должен подтвердить связь своим паролем.</div>';
       if (!rows.length) html += '<div style="text-align:center;color:var(--text-secondary);padding:20px;">Нет друзей из ваших чатов</div>';
