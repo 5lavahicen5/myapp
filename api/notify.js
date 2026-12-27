@@ -281,9 +281,11 @@ module.exports = async function handler(req, res) {
   const hidden = !!msg.visibleTo;
   const title = isGroup ? clip(chat.groupName || 'Группа', 60) : clip(sender, 60);
   const url = APP + '/?chat=' + chatId;
-  const avatar = isGroup || hidden ? null : await httpsAvatar(uid, idToken);
+  // Аватарка: у группы — аватарка группы (если есть), иначе аватарка отправителя; в скрытых сообщениях не показываем
+  const groupPic = isGroup ? [chat.groupAvatar, chat.avatar, chat.groupImage].find(function (x) { return typeof x === 'string' && /^https:\/\//.test(x); }) : null;
+  const avatar = hidden ? null : (groupPic || await httpsAvatar(uid, idToken));
   const base = { headings: { ru: title, en: title }, url, web_buttons: withButtons(url), collapse_id: 'chat_' + chatId };
-  if (avatar) base.chrome_web_image = avatar;
+  if (avatar) { base.chrome_web_image = avatar; base.chrome_web_icon = avatar; }
 
   // Скрытые сообщения: текст не показываем никому
   const split = hidden ? { withText: [], noText: allowed } : await splitByPreview(allowed, idToken);
