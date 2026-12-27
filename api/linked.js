@@ -28,7 +28,7 @@ async function accessToken(sa) {
   const now = Math.floor(Date.now() / 1000);
   const unsigned = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + b64url(JSON.stringify({
     iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/firebase.database',
+    scope: 'https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email',
     aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
     iat: now, exp: now + 3600,
   }));
@@ -68,7 +68,7 @@ async function verifyPassword(email, password) {
 function q(tok) { return 'access_token=' + encodeURIComponent(tok); }
 async function dbGet(path, tok) {
   const r = await fetch(DB + path + '.json?' + q(tok));
-  if (!r.ok) { console.log('dbGet: ошибка базы', r.status, path); return null; }
+  if (!r.ok) { console.log('dbGet: ошибка базы', r.status, path, (await r.text()).slice(0, 200)); return null; }
   return r.json();
 }
 async function dbSet(path, tok, val) {
