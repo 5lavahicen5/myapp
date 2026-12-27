@@ -3,7 +3,7 @@
  * НЕ трогает Firebase (Realtime DB, Auth, Storage) — эти запросы всегда идут в сеть.
  */
 
-const VERSION = 'wolf-v1.3.0';
+const VERSION = 'wolf-v1.3.1';
 const SHELL_CACHE = VERSION + '-shell';
 const CDN_CACHE = VERSION + '-cdn';
 const IMG_CACHE = VERSION + '-img';
@@ -65,6 +65,13 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+
+  // Переходы по ссылкам (поддержка, информация, «забыл пароль», внешние сайты) — только из сети.
+  // Раньше любой переход получал страницу мессенджера из кэша, поэтому открывался мессенджер.
+  if (req.mode === 'navigate') {
+    const isApp = url.origin === self.location.origin && (url.pathname === '/' || url.pathname.endsWith('/index.html'));
+    if (!isApp) return;
+  }
 
   // Realtime / API — не вмешиваемся
   if (NEVER_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith('.' + h))) return;
