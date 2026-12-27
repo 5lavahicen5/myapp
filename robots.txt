@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /OneSignalSDKWorker.js
+
+Sitemap: https://myapp-blush-eight.vercel.app/sitemap.xml
