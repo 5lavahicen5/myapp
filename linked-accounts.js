@@ -27,7 +27,14 @@
     '.wl-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:60px;font-size:12px;margin:3px 4px 3px 0;cursor:pointer;background:var(--bg-card);border:1px solid var(--border);color:var(--text);transition:all .2s;}' +
     '.wl-chip.on{background:#2ecc71;border-color:#2ecc71;color:#fff;}' +
     '.wl-in{width:100%;box-sizing:border-box;padding:10px;border-radius:12px;border:1px solid var(--border);background:var(--bg-element);color:var(--text);font-size:14px;margin-top:6px;}' +
-    '.wl-msg{font-size:12px;margin-top:8px;min-height:16px;}';
+    '.wl-msg{font-size:12px;margin-top:8px;min-height:16px;}' +
+    '.wl-orb{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:700;color:#fff;background:linear-gradient(135deg,#9b59b6,#2ecc71);box-shadow:0 0 18px rgba(155,89,182,.6);}' +
+    '.wl-orb-a{animation:wlOrbA 1.6s ease-in-out forwards;}' +
+    '.wl-orb-b{animation:wlOrbB 1.6s ease-in-out forwards;}' +
+    '@keyframes wlOrbA{0%{transform:translate(-80px,0) rotate(0)}50%{transform:translate(0,-34px) rotate(180deg) scale(1.1)}100%{transform:translate(0,0) rotate(360deg) scale(.5);opacity:0}}' +
+    '@keyframes wlOrbB{0%{transform:translate(80px,0)}50%{transform:translate(0,34px) rotate(-180deg) scale(1.1)}100%{transform:translate(0,0) scale(1.4);opacity:0}}' +
+    '.wl-core{position:absolute;left:50%;top:50%;width:0;height:0;border-radius:50%;border:3px solid #2ecc71;animation:wlCore 1.6s ease-out forwards;}' +
+    '@keyframes wlCore{0%,70%{width:0;height:0;margin:0;opacity:0}85%{width:150px;height:150px;margin:-75px 0 0 -75px;opacity:.8}100%{width:220px;height:220px;margin:-110px 0 0 -110px;opacity:0}}';
 
   function injectCss() {
     if (document.getElementById('wlCss')) return;
@@ -191,6 +198,7 @@
         '<div style="font-size:12px;color:var(--text-secondary);margin-top:8px;">Что я могу делать от его имени (меняет он):</div>' +
         '<div>' + theirChips + '</div>' +
         '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">' +
+        (l.grantsTheirs && (l.grantsTheirs.sendMessage || l.grantsTheirs.readChats) ? '<button class="wl-btn acc" data-act="enter" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">⚡ Перейти</button>' : '') +
         (l.grantsTheirs && l.grantsTheirs.sendMessage ? '<button class="wl-btn acc" data-act="write" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">✉️ Написать от его имени</button>' : '') +
         (l.grantsTheirs && l.grantsTheirs.readChats ? '<button class="wl-btn gray" data-act="chats" data-id="' + esc(l.id) + '" data-name="' + esc(l.otherName) + '">👁 Его чаты</button>' : '') +
         '</div></div>';
@@ -211,6 +219,7 @@
         var act = b.getAttribute('data-act');
         var id = b.getAttribute('data-id');
         if (act === 'add') return openFriendPicker();
+        if (act === 'enter') return enterAccount(id, b.getAttribute('data-name'));
         if (act === 'write') return openWrite(id, b.getAttribute('data-name'));
         if (act === 'chats') return openChats(id, b.getAttribute('data-name'));
         if (act === 'accept' || act === 'reject' || act === 'cancel' || act === 'unlink') {
@@ -348,6 +357,70 @@
         return '<div class="wl-row" style="animation-delay:' + (i * 60) + 'ms">' + esc(c.name) +
           ' <span style="font-size:11px;color:var(--text-secondary);">' + (c.type === 'group' ? 'группа' : 'личный') + '</span></div>';
       }).join('') : 'Чатов нет';
+    });
+  }
+
+  // ---------- переход в связанный аккаунт (с анимацией) ----------
+  // Это не вход в его аккаунт: открываются только разрешённые действия, через сервер.
+  function enterAccount(linkId, name) {
+    injectCss();
+    var letter = esc(String(name || '?').charAt(0).toUpperCase());
+    panel().innerHTML = header('Переход') +
+      '<div style="position:relative;height:200px;margin:8px 0;overflow:hidden;">' +
+        '<div class="wl-orb wl-orb-a">🐺</div>' +
+        '<div class="wl-orb wl-orb-b">' + letter + '</div>' +
+        '<div class="wl-core"></div>' +
+      '</div>' +
+      '<div style="text-align:center;font-size:13px;color:var(--text-secondary);">Переходим в аккаунт «' + esc(name) + '»…</div>';
+    bindClose();
+    setTimeout(function () { renderAccount(linkId, name); }, 1700);
+  }
+
+  function renderAccount(linkId, name) {
+    var link = (session.data && session.data.links || []).find(function (l) { return l.id === linkId; });
+    var can = (link && link.grantsTheirs) || {};
+    panel().innerHTML = header('Аккаунт: ' + name) +
+      '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">Вы действуете от его имени в пределах разрешённого. Все действия видны в журнале.</div>' +
+      '<div id="wlBody" style="text-align:center;color:var(--text-secondary);padding:12px;">⏳ Загрузка...</div>' +
+      '<div style="margin-top:10px;"><button class="wl-btn gray" id="wlBack">← Вернуться в свой аккаунт</button></div>' +
+      '<div class="wl-msg" id="wlMsg"></div>';
+    bindClose();
+    document.getElementById('wlBack').onclick = loadMain;
+    if (!can.readChats && !can.sendMessage) {
+      document.getElementById('wlBody').textContent = 'Нет разрешённых действий';
+      return;
+    }
+    api({ action: 'act', linkId: linkId, kind: 'readChats', chatId: '' }).then(function (r) {
+      var body = document.getElementById('wlBody');
+      if (!body) return;
+      if (!r.ok) { body.textContent = '❌ ' + (r.d.error || 'Нет доступа'); return; }
+      var chats = r.d.chats || [];
+      if (!can.sendMessage) {
+        body.style.textAlign = 'left';
+        body.innerHTML = chats.length ? chats.map(function (c, i) {
+          return '<div class="wl-row" style="animation-delay:' + (i * 60) + 'ms">' + esc(c.name) + '</div>';
+        }).join('') : 'Чатов нет';
+        return;
+      }
+      body.style.textAlign = 'left';
+      body.innerHTML = (chats.length
+        ? '<select id="wlChat" class="wl-in">' + chats.map(function (c) {
+            return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>';
+          }).join('') + '</select>'
+        : 'Чатов нет') +
+        '<textarea id="wlText" class="wl-in" rows="3" placeholder="Сообщение от его имени"></textarea>' +
+        (chats.length ? '<div style="margin-top:8px;text-align:right;"><button class="wl-btn acc" id="wlSend">Отправить</button></div>' : '');
+      var send = document.getElementById('wlSend');
+      if (send) send.onclick = function () {
+        var text = document.getElementById('wlText').value.trim();
+        if (!text) return msg('Введите текст', false);
+        msg('⏳ Отправляем...', true);
+        api({ action: 'act', linkId: linkId, kind: 'sendMessage', chatId: document.getElementById('wlChat').value, text: text }).then(function (res) {
+          if (!res.ok) return msg('❌ ' + (res.d.error || 'Ошибка'), false);
+          msg('✅ Отправлено от имени ' + name, true);
+          document.getElementById('wlText').value = '';
+        });
+      };
     });
   }
 
