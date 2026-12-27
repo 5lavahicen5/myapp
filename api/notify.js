@@ -136,6 +136,11 @@ module.exports = async function handler(req, res) {
       if (ids.length) {
         aud = { include_subscription_ids: ids };
         r = await sendPush(Object.assign({}, aud, content));
+        // OneSignal сообщил об устаревших подписках: удаляем их из базы, чтобы не слать на них впустую
+        const bad = (r.errors && r.errors.invalid_player_ids) || [];
+        for (const bid of bad) {
+          if (ID_RE.test(bid)) await fbPut('users/' + uid + '/pushSubs/' + bid, idToken, null);
+        }
       }
     }
     const info = {
