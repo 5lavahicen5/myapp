@@ -15,7 +15,10 @@
 
   // Заготовки пасхалок. Работают сразу после выкладки файла.
   var EGG_DEFAULTS = {
-    egg67: { title: '67', trigger: '67', effect: 'spin', text: '', enabled: true }
+    egg67: { title: '67', trigger: '67', effect: 'spin', text: '', enabled: true },
+    eggWolf: { title: 'Волк', trigger: 'волк', effect: 'bounce', text: 'Ауууу!', enabled: true },
+    egg777: { title: '777', trigger: '777', effect: 'wolves', text: 'Удача!', enabled: true },
+    eggShake: { title: 'Землетрясение', trigger: 'shake', effect: 'shake', text: '', enabled: true }
   };
 
   var eggs = {};
@@ -26,7 +29,7 @@
     '@keyframes wolfBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-60px)}}' +
     '@keyframes wolfShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-14px)}75%{transform:translateX(14px)}}' +
     '@keyframes wolfFall{to{transform:translateY(110vh)}}' +
-    '.wolf-egg-overlay{position:fixed;inset:0;z-index:99990;pointer-events:none;overflow:hidden;}' +
+    '.wolf-egg-overlay{position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden;}' +
     '.wolf-egg-center{position:absolute;left:50%;top:40%;width:0;height:0;}' +
     '.wolf-egg-box{position:absolute;left:-36px;top:-36px;font-size:72px;line-height:72px;animation-duration:1.6s;animation-timing-function:ease-in-out;animation-iteration-count:2;}' +
     '.wolf-egg-text{position:absolute;left:50%;top:60%;transform:translateX(-50%);color:#fff;font-size:22px;font-weight:700;text-shadow:0 2px 8px #000;white-space:nowrap;}' +
@@ -92,13 +95,16 @@
     });
   }
 
-  function hookSearch() {
-    var input = document.getElementById('shSearchIn');
-    if (!input || input.dataset.wolfEgg) return;
-    input.dataset.wolfEgg = '1';
-    input.addEventListener('input', function () { check(input.value); });
-    input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') check(input.value); });
+  // Триггер ловим на уровне документа: поле поиска Шортс создаётся заново при каждом открытии
+  function isShortsSearch(el) {
+    return !!(el && el.tagName === 'INPUT' && (el.id === 'shSearchIn' || (el.closest && el.closest('#shortsFeed, #shortsOverlay'))));
   }
+  document.addEventListener('input', function (ev) {
+    if (isShortsSearch(ev.target)) check(ev.target.value);
+  }, true);
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && isShortsSearch(ev.target)) check(ev.target.value);
+  }, true);
 
   function sanitize(id, s) {
     var base = EGG_DEFAULTS[id] || {};
@@ -235,7 +241,6 @@
   // Старт: заготовки сразу, база — после входа (правила требуют авторизацию).
   eggs = {};
   Object.keys(EGG_DEFAULTS).forEach(function (id) { eggs[id] = sanitize(id, EGG_DEFAULTS[id]); });
-  setInterval(hookSearch, 700);
   if (window.firebase && firebase.auth) {
     firebase.auth().onAuthStateChanged(function (u) { if (u) loadEggs(); });
   }
