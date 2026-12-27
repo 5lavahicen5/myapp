@@ -352,27 +352,38 @@
   }
 
   // ---------- долгое нажатие на свою аватарку ----------
-  var pressTimer = null, longDone = false, sx = 0, sy = 0;
+  // Зона — вся аватарка в верхней панели (.user-info): и кружок #myAvatar, и картинка внутри.
+  // Обработчики на уровне документа, поэтому работают, даже если картинку пересоздали.
+  var pressTimer = null, longDone = false, sx = 0, sy = 0, bound = false;
+  function isAvatar(el) {
+    return !!(el && el.closest && el.closest('.user-info') && (el.closest('#myAvatar') || el.tagName === 'IMG'));
+  }
   function bindAvatar() {
-    var av = document.getElementById('myAvatar');
-    if (!av || av.dataset.wlBound) return;
-    av.dataset.wlBound = '1';
-    av.addEventListener('pointerdown', function (e) {
+    if (bound) return;
+    bound = true;
+    document.addEventListener('pointerdown', function (e) {
+      if (!isAvatar(e.target)) return;
       longDone = false; sx = e.clientX; sy = e.clientY;
       clearTimeout(pressTimer);
       pressTimer = setTimeout(function () { longDone = true; openModal(); }, 600);
-    });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
-      av.addEventListener(ev, function () { clearTimeout(pressTimer); });
-    });
-    av.addEventListener('pointermove', function (e) {
-      if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) clearTimeout(pressTimer);
-    });
-    av.addEventListener('click', function (e) {
-      if (longDone) { e.stopPropagation(); e.preventDefault(); longDone = false; }
     }, true);
-    av.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['pointerup', 'pointercancel'].forEach(function (ev) {
+      document.addEventListener(ev, function () { clearTimeout(pressTimer); }, true);
+    });
+    document.addEventListener('pointermove', function (e) {
+      if (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10) clearTimeout(pressTimer);
+    }, true);
+    document.addEventListener('click', function (e) {
+      if (longDone && isAvatar(e.target)) { e.stopPropagation(); e.preventDefault(); longDone = false; }
+    }, true);
+    // Системное меню (сохранить изображение, поделиться и т.д.) на аватарке не показываем
+    document.addEventListener('contextmenu', function (e) {
+      if (isAvatar(e.target)) e.preventDefault();
+    }, true);
+    document.addEventListener('dragstart', function (e) {
+      if (isAvatar(e.target)) e.preventDefault();
+    }, true);
   }
-
-  setInterval(bindAvatar, 800);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindAvatar);
+  else bindAvatar();
 })();
