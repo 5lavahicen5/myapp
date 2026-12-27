@@ -162,8 +162,12 @@ module.exports = async function handler(req, res) {
       const target = String(body.target || '');
       if (!ID_RE.test(target) || target === uid) return fail(res, 400, 'Неверный аккаунт');
       if (!(await verifyPassword(email, body.password))) return fail(res, 403, 'Неверный пароль');
-      const targetName = await dbGet('/users/' + target + '/username', tok);
-      if (!targetName) return fail(res, 404, 'Аккаунт не найден');
+      // Проверяем, что профиль пользователя существует (а не только поле username)
+      const targetNode = await dbGet('/users/' + target, tok);
+      if (!targetNode || typeof targetNode !== 'object') {
+        console.log('linked request: профиль не найден', target);
+        return fail(res, 404, 'Этот аккаунт не найден в базе. Попросите друга войти в приложение.');
+      }
       const mine = Object.keys((await dbGet('/userLinks/' + uid, tok)) || {});
       const theirs = Object.keys((await dbGet('/userLinks/' + target, tok)) || {});
       if (mine.length >= MAX_LINKS) return fail(res, 400, 'Лимит: не больше ' + MAX_LINKS + ' связей');
